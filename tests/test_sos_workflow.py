@@ -1112,6 +1112,165 @@ class SosWorkflowTests(unittest.TestCase):
         self.assertEqual(len(self.db_rows('SELECT * FROM alerts')),before)
         self.assertIsNotNone(self.db_rows("SELECT incident_id FROM alerts WHERE incident_id='INC-preserve'")[0][0])
 
+    # ── NX-2H-002: TLS deployment regression tests ──────────────────────────
+
+    def test_http_operator_login_rejected_in_production(self):
+        """Production rejects operator login over plain HTTP."""
+        from unittest.mock import patch
+        with patch.object(appmod, "IS_DEVELOPMENT", False):
+            with appmod.app.test_request_context("/api/operator/login", method="POST",
+                    json={"username":"operator-test","password":TEST_OPERATOR_PASSWORD}):
+                response = appmod.app.view_functions["operator_login"]()
+                self.assertEqual(appmod.app.make_response(response).status_code, 503)
+
+    def test_https_operator_login_accepted_in_production(self):
+        """Production accepts operator login over HTTPS."""
+        from unittest.mock import patch
+        with patch.object(appmod, "IS_DEVELOPMENT", False):
+            with appmod.app.test_request_context("/api/operator/login", method="POST",
+                    json={"username":"operator-test","password":TEST_OPERATOR_PASSWORD},
+                    base_url="https://localhost"):
+                response = appmod.app.view_functions["operator_login"]()
+                self.assertEqual(appmod.app.make_response(response).status_code, 200)
+
+    def test_trusted_proxy_headers_are_honored(self):
+        """Forwarded headers from the explicitly trusted proxy address are honored."""
+        from unittest.mock import patch
+        observed = {}
+        def inner_app(environ, start_response):
+            observed.update(environ)
+            return []
+        proxy = appmod.TrustedLocalProxy(inner_app)
+        environ = {"REMOTE_ADDR": "127.0.0.1", "wsgi.url_scheme": "http",
+                   "HTTP_X_FORWARDED_PROTO": "https", "HTTP_X_REAL_IP": "10.0.0.5"}
+        with patch.object(appmod, "TRUSTED_PROXY_ADDRESS", "127.0.0.1"):
+            proxy(environ, lambda *args: None)
+        self.assertEqual(observed["wsgi.url_scheme"], "https")
+        self.assertEqual(observed["REMOTE_ADDR"], "10.0.0.5")
+        self.assertNotIn("HTTP_X_FORWARDED_PROTO", observed)
+
+    def test_valid_tls_configuration_passes_validation(self):
+        """A valid TLS certificate and key pass production startup validation."""
+        import subprocess, tempfile
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmpdir:
+            cert = os.path.join(tmpdir, "operator.crt")
+            key = os.path.join(tmpdir, "operator.key")
+            subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-sha256",
+                            "-days", "1", "-nodes", "-keyout", key, "-out", cert,
+                            "-subj", "/CN=localhost"], check=True, capture_output=True)
+            with patch.object(appmod, "IS_DEVELOPMENT", False), \
+                 patch.object(appmod, "TLS_CERT_PATH", cert), \
+                 patch.object(appmod, "TLS_KEY_PATH", key), \
+                 patch.object(appmod, "TRUSTED_PROXY_ADDRESS", "127.0.0.1"):
+                appmod.validate_production_tls_config("127.0.0.1")  # Must not raise
+
+    # ── NX-2H-003: independent fallback ownership regression test ─────────────
+
+    def test_two_citizens_with_independent_fallback_incidents_retain_ownership(self):
+        """Two citizens each submit a fallback SOS and each retains distinct ownership."""
+        citizen_a = self.client
+        citizen_b = appmod.app.test_client(); citizen_b.get("/api/csrf")
+        self.register("Second citizen", citizen_b)
+        # Both citizens are registered while primary is active so both are
+        # provisioned in the fallback allowlist before failover.
+        self.activate_fallback_api()
+        a_incident = "INC-fallback-citizen-a"
+        b_incident = "INC-fallback-citizen-b"
+        self.assertEqual(citizen_a.post("/api/fallback/sos",
+                         json={"incident_id":a_incident,"alert_type":"other"}).status_code, 201)
+        self.assertEqual(citizen_b.post("/api/fallback/sos",
+                         json={"incident_id":b_incident,"alert_type":"other"}).status_code, 201)
+        pending = appmod.fallback_store.pending()
+        conn = sqlite3.connect(appmod.DB_PATH)
+        a_id = conn.execute("SELECT identity_id FROM users WHERE id=?",
+                            (citizen_a.get("/api/session").get_json()["user"]["id"],)).fetchone()[0]
+        b_id = conn.execute("SELECT identity_id FROM users WHERE id=?",
+                            (citizen_b.get("/api/session").get_json()["user"]["id"],)).fetchone()[0]
+        conn.close()
+        a_row = next(r for r in pending if r["incident_id"] == a_incident)
+        b_row = next(r for r in pending if r["incident_id"] == b_incident)
+        self.assertEqual(a_row["owner_identity_id"], a_id)
+        self.assertEqual(a_row["ownership_state"], "verified")
+        self.assertEqual(b_row["owner_identity_id"], b_id)
+        self.assertEqual(b_row["ownership_state"], "verified")
+        self.assertNotEqual(a_id, b_id)
+        # Cross-access through the fallback API is denied.
+        self.assertEqual(citizen_b.get(f"/api/fallback/incidents/{a_incident}").status_code, 404)
+        self.assertEqual(citizen_a.get(f"/api/fallback/incidents/{b_incident}").status_code, 404)
+        # Sync to primary and verify ownership is preserved.
+        ctl = appmod.failover_controller
+        ctl.set_simulation(primary_running=True, primary_ready=True, drop_heartbeats=False)
+        ctl.tick(); ctl.tick()
+        self.operator_client.post("/api/failover/simulate", json={"action": "sync"})
+        primary = sqlite3.connect(appmod.DB_PATH)
+        a_primary = primary.execute("SELECT owner_identity_id,ownership_state FROM alerts WHERE incident_id=?",
+                                    (a_incident,)).fetchone()
+        b_primary = primary.execute("SELECT owner_identity_id,ownership_state FROM alerts WHERE incident_id=?",
+                                    (b_incident,)).fetchone()
+        primary.close()
+        self.assertEqual(a_primary, (a_id, "verified"))
+        self.assertEqual(b_primary, (b_id, "verified"))
+        self.assertNotEqual(a_primary[0], b_primary[0])
+
+    # ── NX-2H-004: request validation and abuse protection regression tests ──
+
+    def test_registration_burst_is_rate_limited(self):
+        """Rapid registration from the same source is throttled and recovers."""
+        old_clock = appmod.RATE_LIMIT_CLOCK
+        now = [3_000_000]
+        appmod.RATE_LIMIT_CLOCK = lambda: now[0]
+        try:
+            # Exhaust the per-IP registration limit (30 per 3600s).
+            for _ in range(30):
+                self.assertTrue(appmod._consume_rate_limit("registration", "127.0.0.1", 30, 3600)[0])
+            # A new registration from the same IP is rejected at the HTTP layer.
+            client = appmod.app.test_client()
+            client.get("/api/csrf")
+            response = client.post("/api/register", json={"display_name": "Limited"})
+            self.assertEqual(response.status_code, 429)
+            # After the window expires, registration works again.
+            now[0] += 3600
+            client = appmod.app.test_client()
+            client.get("/api/csrf")
+            response = client.post("/api/register", json={"display_name": "Recovered"})
+            self.assertEqual(response.status_code, 201)
+        finally:
+            appmod.RATE_LIMIT_CLOCK = old_clock
+
+    def test_concurrent_legitimate_sos_succeed_under_limits(self):
+        """Multiple authenticated identities can each submit SOS under the rate limit."""
+        old_clock = appmod.RATE_LIMIT_CLOCK
+        now = [4_000_000]
+        appmod.RATE_LIMIT_CLOCK = lambda: now[0]
+        try:
+            clients = []
+            for i in range(3):
+                c = appmod.app.test_client()
+                c.get("/api/csrf")
+                self.register(f"Concurrent citizen {i}", c)
+                clients.append(c)
+            for i, c in enumerate(clients):
+                for j in range(5):
+                    response = c.post("/api/sos", json={
+                        "incident_id": f"INC-concurrent-{i}-{j}", "alert_type": "other"})
+                    self.assertEqual(response.status_code, 201, response.get_json())
+            self.assertEqual(
+                len(self.db_rows("SELECT * FROM alerts WHERE incident_id LIKE 'INC-concurrent-%'")),
+                15)
+        finally:
+            appmod.RATE_LIMIT_CLOCK = old_clock
+
+    def test_oversized_request_does_not_block_subsequent_sos(self):
+        """An oversized rejected request does not prevent subsequent legitimate SOS."""
+        oversized = self.client.post("/api/sos",
+                                     data='{"alert_type":"other","description":"'+("x"*5000)+'"}',
+                                     content_type="application/json")
+        self.assertEqual(oversized.status_code, 413)
+        legitimate = self.sos("INC-after-oversized")
+        self.assertEqual(legitimate.status_code, 201)
+        self.assertEqual(legitimate.get_json()["alert"]["incident_id"], "INC-after-oversized")
+
 
 if __name__ == "__main__":
     unittest.main()
