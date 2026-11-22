@@ -1,325 +1,637 @@
-# NexAlert — Disaster-Resilient Emergency Communication System
+# NEXALERT
+### Autonomous, Offline-First Emergency Communication and Incident Coordination System
 
-**When conventional networks fail, emergency communication should remain locally useful.**
+**Developed by BITS2WAVE**
 
-NexAlert is a proposed offline-first emergency communications system for disaster-affected communities. It explores how portable field nodes, LoRa radio links, local Wi-Fi access, persistent message queues and a local command centre can help citizens submit emergency requests when cellular or internet connectivity is unavailable or unreliable.
+[![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%20%7C%20ESP32-red)](#-hardware-architecture)
+[![Architecture](https://img.shields.io/badge/Architecture-Offline--First-blue)](#-system-architecture)
+[![Communication](https://img.shields.io/badge/Communication-Modular%20Radio%20Transport-purple)](#-communication-architecture)
+[![Status](https://img.shields.io/badge/Status-Engineering%20Prototype-orange)](#-development-status)
 
-> **Project status:** Concept and prototype development. The architecture, radio hardware configuration and end-to-end delivery path are still being validated. Features and performance targets described as planned are not claims of completed implementation.
+NexAlert is an offline-first emergency communication and incident coordination platform designed to help citizens report emergencies and enable response teams to coordinate when conventional communication infrastructure is unavailable, degraded or unreliable.
 
-## Phase 1 software milestone
+The system is being engineered around a locally hosted Raspberry Pi gateway, citizen-facing mobile web interface, operator dashboard, ESP32-based field nodes and a modular communication architecture intended to support validated long-range radio links.
 
-### Phase 2 failover software status
+Its central design principle is simple:
 
-The hardware-independent failover controller and host-side fallback SOS store are implemented and covered by deterministic tests. They model heartbeat freshness, conservative partition handling, fallback activation, durable local acceptance, backup restart recovery, and same-ID reconciliation through the existing SOS path. Dashboard node status is sourced from persisted failover state. Development simulation controls are disabled by default; enable them only with `NEXALERT_ENV=development NEXALERT_ENABLE_FAILOVER_SIM=1` (tests enable them through Flask testing mode).
-
-This is not physical ESP32-S3/Pi failover. The SQLite fallback store is a host simulation, the radio remains unconfigured, and no physical timing measurement satisfies the DPR's under-90-second criterion. See [docs/failover-design.md](docs/failover-design.md) for transitions, API, safety limits, recovery policy, and the required bench verification sequence.
-
-### Development setup and verification
-
-NexAlert requires Python 3.10 or newer. The code uses PEP 604 union type syntax, which Python 3.9 cannot parse. From a fresh clone:
-
-```powershell
-py -3.10 -m venv .venv
-.\.venv\Scripts\Activate.ps1
-python -m pip install -r requirements.txt
-python scripts/verify.py
-```
-
-On Linux or macOS, use Python 3.10 or newer with `python3.10 -m venv .venv` and `source .venv/bin/activate`. `scripts/verify.py` checks Python syntax, runs all unit and integration tests, then runs the localhost HTTP smoke test. The smoke test creates temporary sender, receiver and fallback databases and removes them on exit; it does not need `database/nexalert.db`, dated backups, ignored environment files or pre-existing state. The HTTP smoke test requires a loopback socket and the declared dependencies. To launch the app for development after verification:
-
-```powershell
-$env:NEXALERT_ENV = "development"
-python backend\app.py
-```
-
-On Linux/macOS, use `NEXALERT_ENV=development python backend/app.py`.
-
-SOS submission only persists and queues the report; delivery runs in a separate worker. Start exactly one worker against the same environment and database paths:
-
-```sh
-NEXALERT_ENV=development python -m backend.worker
-```
-
-The worker's host-local lock rejects a second worker using the same database path. Multi-process web deployments and multiple worker hosts are not supported by this prototype.
-
-PowerShell database configuration uses distinct files:
-
-```powershell
-$env:NEXALERT_DB = "database\nexalert.db"
-$env:NEXALERT_CC_DB = "database\command-centre.db"
-```
-
-Open `http://localhost:5000/` for the citizen interface and `http://localhost:5000/dashboard` for the command-centre view. Database defaults are `database/nexalert.db` (sender/app) and `database/command-centre.db` (simulated receiver). Set `NEXALERT_DB` and `NEXALERT_CC_DB` before launch to select separate paths; keep those paths distinct.
-
-### Security setup and limits
-
-Public onboarding creates a random, temporary pseudonymous citizen identity and an authenticated browser session. A stable internal UUID distinguishes identity from node-local SQLite row IDs. A display name is never an account credential. Clearing browser cookies loses access to that temporary identity and its session-backed features; registering again creates a different identity, and the server does not recover it from a name. Accepted incidents have a separate per-incident recovery capability stored in browser local storage. Citizens can submit SOS reports and access only their own incidents and private messages. Operators are created explicitly by an administrator; public registration cannot select a role.
-
-Provision an operator on the host that will run NexAlert (use the same database paths and deployment keys as the application):
-
-```sh
-export NEXALERT_ENV=production
-export NEXALERT_SECRET="$(python -c 'import secrets; print(secrets.token_urlsafe(48))')"
-export NEXALERT_BACKUP_OWNERSHIP_KEY="$(openssl rand -hex 32)"
-python -m backend.manage_operator --username dispatcher
-```
-
-Persist both values securely and configure the application service with the exact same values; do not regenerate them on each start. The backup ownership key is distinct from the session secret and must also match the provisioned fallback node's key.
-
-The command prompts twice for a password (at least 12 characters) and stores only a scrypt hash. It refuses to convert a citizen account into an operator. Keep the application secret in a protected service environment; do not commit it. Deployment startup refuses a missing or short `NEXALERT_SECRET`. For production the Flask app binds to `127.0.0.1:5000` and requires a configured TLS reverse proxy certificate/key plus `NEXALERT_TRUSTED_PROXY_ADDRESS=127.0.0.1`; the old `NEXALERT_HTTPS` and `NEXALERT_TRUST_PROXY` switches are rejected/ignored as unsafe. A loopback-only Nginx template is at [deploy/nginx/nexalert-operator.conf.example](deploy/nginx/nexalert-operator.conf.example). It is suitable for local administration or SSH port forwarding; exposing a listener to an operator network requires an explicit interface and firewall decision. Self-signed certificates are not trusted automatically by phones or browsers. Set separate sender, receiver and fallback database paths as needed.
-
-Fallback ownership assertions use a unique per-backup `NEXALERT_BACKUP_OWNERSHIP_KEY` of at least 32 bytes, installed on that backup and its primary. Generate it out of band (for example `openssl rand -hex 32`) and protect it as a node credential; compromise of a backup permits false assertions for known citizen UUIDs. The assertion covers the stable incident ID, identity UUID, issuer, audience, node ID and SHA-256 commitment to the incident recovery capability. The bearer capability itself stays on the user's device and is never copied into the command-centre database or synchronization payload. It proves control of that report capability, not a real-world identity. On plain HTTP the bearer can be intercepted on the local network; hashing it at rest does not protect transport. The UI stores the recovery key in browser local storage; clearing storage or losing the device loses access, with no username-based recovery. Same-device session expiry does not remove access while the key remains. A replacement identity cannot claim the old incident; recovery without the capability requires operator review. New citizens without provisioned identity evidence can still submit but remain unclaimed during fallback.
-
-For local development only, launch with `NEXALERT_ENV=development python backend/app.py`. Development generates an ephemeral session secret and node assertion key if none is configured, and permits operator login over HTTP; do not expose this mode to shared or untrusted networks. Production operator login and all session-backed citizen features require trusted HTTPS because cookies are Secure. A site-local certificate authority or certificate must be installed and trusted on each device; generating a self-signed certificate alone does not establish trust. Plain HTTP exposes reports, coordinates and bearer recovery keys to interception and modification. Private messages are not end-to-end encrypted. Protected socket pushes revalidate the database role, session version and fixed expiry for each recipient; a five-second reaper closes expired sockets. The deployment supports one web process, enforced with a database-adjacent process lock; multi-worker serving is unsupported. The simulated transport remains default and radio transmission is disabled. Passing tests are not physical or production security validation.
-
-For a protected-host operator session, create a local-only certificate whose SAN includes `localhost`, install it under the paths in the Nginx template, set `NEXALERT_TLS_CERT`, `NEXALERT_TLS_KEY`, and `NEXALERT_TRUSTED_PROXY_ADDRESS=127.0.0.1`, then run the app bound to loopback. A remote administrator can use an SSH tunnel to local port 5443. For field devices, an administrator must deliberately configure a protected operator-only interface, matching DNS/certificate SAN, firewall policy and trusted CA onboarding; this repository does not alter host networking or claim phone trust validation. Rotate certificates before expiry and retain a tested out-of-band host recovery path. Operator password recovery is local host administration: rerun `python -m backend.manage_operator --username NAME` from the host to rotate an existing operator credential, which revokes sessions; no remote unauthenticated reset exists.
-
-Example offline certificate preparation (keep the CA private key offline and tightly protected; copy only the CA certificate to trusted operator devices):
-
-```sh
-umask 077
-mkdir -p ~/nexalert-tls
-cd ~/nexalert-tls
-openssl req -x509 -newkey rsa:3072 -sha256 -days 3650 -nodes \
-  -keyout local-ca.key -out local-ca.crt -subj "/CN=NexAlert Local CA"
-openssl req -new -newkey rsa:2048 -nodes -keyout operator.key \
-  -out operator.csr -subj "/CN=localhost"
-printf 'subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n' > operator.ext
-openssl x509 -req -in operator.csr -CA local-ca.crt -CAkey local-ca.key \
-  -CAcreateserial -out operator.crt -days 365 -sha256 -extfile operator.ext
-```
-
-Install `operator.crt` and `operator.key` at the certificate paths configured in Nginx and set the same paths as `NEXALERT_TLS_CERT`/`NEXALERT_TLS_KEY`. Set `NEXALERT_TRUSTED_PROXY_ADDRESS=127.0.0.1`, a strong `NEXALERT_SECRET`, and a unique strong `NEXALERT_BACKUP_OWNERSHIP_KEY` for the production configuration (protect and provision it separately from the TLS and session keys). Import `local-ca.crt` into each operator device's trust store, then browse to `https://localhost:5443` through an SSH local-forward such as `ssh -L 5443:127.0.0.1:5443 operator@pi-host`. Browsers may require a restart after CA installation. If trust fails, stop operator use and restore the prior valid certificate out of band; do not bypass the browser warning. Rotate the leaf certificate before expiry and repeat trust verification. Self-signed/locally issued certificate generation does not automatically make it trusted.
-
-`docs/security-baseline.md` documents route access, socket audiences, historical data handling, and remaining limitations.
-
-See [the current software completion matrix](docs/software-completion-matrix.md), [software architecture and SOS sequence](docs/software-architecture.md), and [radio protocol status](docs/protocol-status.md) for current evidence and explicit blockers. The existing radio codec is CRC-only protocol v1 scaffolding and is not safe as a firmware contract.
-
-### Current software architecture and demo
-
-- The existing Flask API and citizen/dashboard pages remain. The citizen shell has a service-worker cache and keeps pending browser submissions with their incident key in local storage; server-side SQLite remains the durable sender queue once a request reaches Flask.
-- `alerts` retains existing incidents and adds location, idempotency, delivery, receipt timestamp, lifecycle, assignment, stable owner UUID and ownership-verification fields through additive startup migration. Legacy ownership remains unverified. `outbound_queue`, `delivery_attempts` and `incident_events` persist transport progress and history.
-- `SimulatedTransport` writes to a separate receiver SQLite database. Receiver incident and receipt rows commit before sender state is marked received. Citizen HTTP requests return after local persistence and queueing; run the separate `backend.worker` process for delivery. Failed sends, disconnects and lost acknowledgements are retryable; duplicate destination writes are suppressed by primary keys.
-- Delivery status is independent of operational lifecycle. Operators can assign, dispatch, mark arrival, and resolve in validated order. Assignment does not imply dispatch.
-- Development controls are available at `POST /api/transport/simulated` in tests/debug or when both `NEXALERT_ENV=development` and `NEXALERT_ENABLE_SIM_CONTROLS=1` are set. They are disabled by default and the control flag alone does not enable them.
-
-To reproduce the simulated workflow, launch both the app and one worker with `NEXALERT_ENV=development NEXALERT_ENABLE_SIM_CONTROLS=1`; disconnect using the simulated transport control, submit an SOS, stop and restart Flask, confirm that it remains queued, reconnect, and let the worker process it. A command-centre receipt is shown only after the receiver SQLite commit. Direct simulated delivery has no relay hop, so it never claims `relayed`. A failure remains recoverable through the bounded retry policy; after its retry ceiling it requires operator recovery.
-
-For just the HTTP portion of verification, run `python scripts/e2e_http_smoke.py`. It selects a temporary port and temporary sender, receiver and fallback databases. It also confirms the production database remains unchanged when that file happens to exist locally.
-
-### Verification and capability boundary
-
-**Implemented in source:** optional SOS coordinates/landmark, stable incident and idempotency key, browser retry storage, SQLite sender queue, separate simulated receiver/receipt, follow-up details, local dashboard broadcasts, session-bound WebRTC signalling, status history and operator transitions. The local WebSocket client implements only the Engine.IO v4 / Socket.IO event subset used by this app; API reads remain HTTP-based. Run `python scripts/verify.py` for the verification workflow. This remains a prototype with material software gaps. See [the completion matrix](docs/software-completion-matrix.md) for evidence and blockers. The project database and dated backups must remain protected; tests use temporary SQLite files.
-
-**Simulated only:** disconnect/reconnect, direct simulated delivery, failed send, lost acknowledgement, receiver persistence and receipt. The direct simulator has no relay hop. No physical LoRa, real mesh/failover, actual captive-portal behavior on hardware, government alert integration, 48-hour battery life or 100-client capacity is implemented or claimed. Phase 2 begins at the `SosTransport` boundary: replace/add a real transport adapter with radio framing, addressing/routing, retry/ACK semantics, hardware gateway integration and field validation while retaining the incident IDs, durable queue, receiver commit-before-receipt contract and dashboard/API lifecycle.
-
-## The problem
-
-Floods, cyclones, power failures and damaged infrastructure can interrupt cellular and internet services precisely when residents need to contact family members or request help. Even when a local radio link is available, an emergency system must still answer important questions:
-
-- Was the SOS saved locally, forwarded to another node, or actually received by the command centre?
-- What happens if a communication path breaks before a message is delivered?
-- Can pending messages be forwarded after connectivity returns without creating duplicate incidents?
-- Can a rescue operator see useful incident details without treating uncertain or stale information as fact?
-
-NexAlert focuses on the end-to-end emergency workflow—not simply transmitting a packet.
-
-## Project objective
-
-Develop and evaluate a low-cost, portable communication network that can accept and preserve emergency reports during connectivity loss, forward them when a valid route becomes available, and communicate delivery status truthfully to citizens and responders.
-
-The initial reference scenario is a coastal village or floodplain community in Karnataka. Wider deployment across other terrains is a future possibility.
-
-## Proposed architecture
-
-The current concept uses three field communication nodes and a Raspberry Pi 5 command centre. The final radio module quantities, host-controller model, access-point hardware and routing protocol remain subject to feasibility testing.
-
-```mermaid
-flowchart TD
-    U[Citizen phone or laptop] -->|Local Wi-Fi| P[Captive portal]
-    P --> Q[Create and persist SOS]
-    Q --> R[Field node message queue]
-    R -->|Compact emergency packet| A[Field node A]
-    A -->|LoRa forwarding| B[Field node B]
-    B -->|Available route| C[Field node C / gateway path]
-    C --> D[Raspberry Pi 5 command centre]
-    D --> E[Incident dashboard and local map]
-    D --> F[Command-centre receipt and operator review]
-    F -. when a return route exists .-> U
-```
-
-*Conceptual flow only. The exact topology and gateway connection must be confirmed on the selected hardware. A multi-hop route and an alternate route are different claims: route failover will only be claimed if an actual independent path is demonstrated.*
-
-### Communication layers
-
-- **LoRa / SX1262 (planned):** compact SOS messages, incident identifiers, acknowledgements and other low-rate emergency traffic. The SX1262 is a radio transceiver; it does not by itself provide multi-hop routing. NexAlert still needs a selected forwarding protocol, addressing, retry limits, duplicate suppression and persistence rules.
-- **Local Wi-Fi (planned):** provides a no-install captive portal for essential citizen access.
-- **Wi-Fi/IP backhaul (target architecture, hardware to be validated):** supports richer application traffic and may support voice where a suitable route and bandwidth exist. Separate access and backhaul interfaces are preferred where practical.
-- **Raspberry Pi 5 (planned command centre):** hosts the incident dashboard, persistent incident records and an offline map for a bounded pilot area. The Pi-side radio/gateway arrangement remains to be confirmed.
-
-## Core workflow: one-tap SOS
-
-1. A citizen connects to the local Wi-Fi network and opens the captive portal.
-2. The citizen presses **SOS**. Submission does not wait for an optional form or a GPS fix.
-3. The field node creates a stable incident ID and persists the request before attempting transmission.
-4. The node forwards the compact emergency report over an available supported path. If no path is available, it queues the report.
-5. Retries preserve the incident ID; repeated packets must not create duplicate active incidents.
-6. The command centre stores the incident and issues a genuine end-to-end receipt acknowledgement when it receives the report.
-7. An operator reviews the report and may assign a responder. Assignment, dispatch, arrival and resolution are separate states.
-
-### Progressive status model
-
-NexAlert intends to distinguish:
-
-- **Saved locally** — accepted and persisted on the current box.
-- **Relayed** — a neighbouring node has acknowledged receipt or forwarding progress.
-- **Received by command centre** — the command centre has stored the incident and issued an application-level acknowledgement.
-- **Responder assigned** — an authorised workflow has recorded an assignment; this does not mean the responder has arrived.
-
-A local save or hop-level acknowledgement must never be presented as command-centre receipt or a guarantee of rescue.
-
-## Planned SOS details and triage
-
-After the initial SOS, an optional adaptive form starts with three questions:
-
-1. What type of help is needed?
-2. Is anyone in immediate danger?
-3. Approximately how many people are affected?
-
-Questions allow **Unknown / Not sure** responses. Conditional follow-ups can ask for relevant details, such as people trapped, medical assistance needs or a landmark. New answers update the same incident rather than create another SOS.
-
-The proposed rule-based triage categories are **Critical, High, Moderate and Routine**, with a separate **Unassessed** state for insufficient or conflicting information. Rules should explain the reason for a suggestion, and authorised operators can override the suggestion. Missing fields must not automatically result in Routine classification. This is a prototype decision-support concept, not a clinically validated emergency-dispatch system.
-
-## Broader target architecture
-
-The longer-term concept includes the following capabilities. These are design goals, not all part of the first proof of concept.
-
-- **Temporary pseudonymous identities:** no mandatory name, phone number, email address or OTP. Identity persists across reconnects while the citizen retains the browser session. Identity recovery is not planned; a lost identity requires creating a new one.
-- **Nearby-user discovery:** users are discoverable by default, with opt-out. A connection request requires recipient consent. Presence is partial during network partitions and must not reveal precise location by default.
-- **Family messaging:** text-only in the core concept, with end-to-end encryption, stable message IDs, acknowledgements and store-and-forward. The planned maximum queue retention for ordinary undelivered messages is 72 hours; emergency incident retention is a separate policy.
-- **Rescue clarification:** authorised operators can send structured questions linked to an incident. Predefined choices are intended for compact LoRa messages; optional short free-text replies use Wi-Fi/IP when available.
-- **Emergency reports and authority:** the command centre and pre-authorised field-rescue devices may decrypt reports within their permissions. Area-scoped access and bounded neighbouring-sector exceptions are planned, but key distribution, recipient selection and revocation require further design and testing.
-- **Authenticated test broadcasts:** the command centre and pre-authorised field devices may issue signed alerts within assigned authority. There is no established integration with a government alert service.
-- **Offline map:** a bounded pilot map is hosted on the Pi 5 only. Map data must be licensed and packaged appropriately, with required attribution.
-- **Voice:** local push-to-talk and inter-node IP calls are longer-term targets. Voice will not be carried as ordinary real-time traffic over LoRa. Two simultaneous one-to-one calls are an unverified demonstration target, not a current capability claim.
-- **Adaptive power:** reduce voice and nonessential processing first while preserving emergency storage and essential signalling where the power budget permits.
-
-## Hardware inventory and open choices
-
-| Item | Current understanding | Status |
-|---|---|---|
-| Raspberry Pi 5, 4 GB | Primary command centre; actual OS/SPI state not inspected on Pi | Available |
-| Likely Waveshare SX1262/GNSS HAT | One SX1262 endpoint; likely 868/915 variant and L76K GNSS, exact label/revision unconfirmed | Verify SKU, antenna and pin revision |
-| STM32 NUCLEO-F446RE | General-purpose MCU board; no LoRa radio; not DPR STM32G031K8 | Confirmed by PCB label |
-| ESP32-S3-N16R8 | MCU development board; carrier vendor unknown; no SX1262 visible | Candidate fallback controller only until carrier/radio identified |
-| Second SX1262 endpoint | None confirmed | Required for physical radio test |
-| Wi-Fi AP/router | Needed for citizen access and potentially separate IP backhaul | Hardware selection pending |
-| Three field nodes | Target demonstration scale | Depends on radio and network hardware availability |
-
-Do not infer the final bill of materials from the transceiver name alone. The design needs enough compatible radio endpoints for the chosen topology and a real, supported route to the command centre.
-
-## Prototype focus
-
-The proposed first proof of concept is intentionally narrower than the full target architecture:
-
-**A citizen submits an SOS without an installed app or internet access; the message is preserved during a communication failure, forwarded over the selected radio path when connectivity is available, and acknowledged truthfully at the command centre.**
-
-Priorities for validation:
-
-1. Identify the exact radio carrier board, antenna, radio quantity and NUCLEO model.
-2. Confirm the intended operating band and applicable Indian radio requirements before transmitting.
-3. Prove point-to-point radio packet exchange.
-4. Select and validate the forwarding/transport approach.
-5. Prove local persistence, bounded retries, duplicate suppression and delivery after a partition.
-6. Complete the portal-to-command-centre SOS workflow.
-7. Only then add optional identity, security, voice, capacity and endurance demonstrations as time permits.
-
-Possible transport approaches—including an established LoRa messaging stack and a minimal custom relay protocol—must be evaluated against integration effort and the project requirements. A fallback should not be treated as interchangeable until its gateway/API path has been tested.
-
-## Evaluation metrics
-
-The project should report measurements rather than unverified promises:
-
-- End-to-end SOS delivery ratio under defined test conditions.
-- Median and 95th-percentile time from local acceptance to command-centre receipt.
-- Time to deliver queued reports after connectivity is restored.
-- Duplicate active incidents created after retries and reconnection.
-- Radio transmissions or airtime consumed per acknowledged incident.
-- Correctness of status transitions: local save versus relay versus command-centre receipt.
-- Full-node power consumption under a defined workload.
-- Voice concurrency and citizen-client capacity only if separately tested on the selected hardware.
-
-### Targets that are not yet validated
-
-- 100 simultaneous connected citizens per field box.
-- 48 hours of autonomous operation per field box.
-- Two simultaneous IP voice calls.
-- Resilient alternate-route recovery.
-- Production-grade end-to-end encryption and sector-scoped rescue access.
-
-These must not be presented as achieved results until demonstrated and measured. A three-node line can prove multi-hop forwarding but cannot alone prove alternate-route failover; that requires an actual independent path.
-
-## Known risks and limitations
-
-- LoRa is low bandwidth and shared airtime can constrain delivery under load.
-- The SX1262 radio does not implement a complete routing protocol.
-- Citizen access and IP backhaul need hardware that can support the intended concurrent roles.
-- A plain-HTTP captive portal may not have browser geolocation or secure credential-storage capabilities; SOS must work without GPS.
-- End-to-end encrypted messaging, anonymous identity persistence and sector-scoped SOS decryption require a coherent key-management design.
-- Disconnected nodes cannot instantly learn about credential revocation or session closure.
-- Performance, regulatory compliance, range and endurance depend on the actual assembled hardware and test conditions.
-- There is no established connection to SACHET or another official government alert service.
-
-## Related technologies and prior art
-
-NexAlert builds on established technologies and must not claim that the individual concepts are novel merely because they are combined. Relevant systems and references include:
-
-- [Project OWL / ClusterDuck Protocol](https://github.com/ClusterDuck-Protocol/ClusterDuck-Protocol) — disaster communication nodes and citizen access.
-- [Meshtastic](https://meshtastic.org/) — off-grid LoRa messaging and packet relaying.
-- [MeshCore](https://github.com/meshcore-dev/MeshCore) — LoRa mesh messaging and routing.
-- [Reticulum / LXMF](https://reticulum.network/manual/) — resilient networking and encrypted messaging.
-- [Briar](https://briarproject.org/) — decentralized messaging and offline synchronization.
-- [Disaster Radio](https://github.com/sudomesh/disaster-radio) — disaster-oriented wireless mesh concepts.
-- [OpenWrt mesh documentation](https://openwrt.org/docs/guide-user/network/wifi/mesh/mesh11sd) — candidate Wi-Fi mesh approaches.
-- [IETF Bundle Protocol v7 (RFC 9171)](https://www.rfc-editor.org/rfc/rfc9171.html) — delay-tolerant store-and-forward networking concepts.
-- [OASIS Common Alerting Protocol (CAP) 1.2](https://docs.oasis-open.org/emergency/cap/v1.2/CAP-v1.2-os.html) — standard alert-message format.
-- [India SACHET](https://sachet.ndma.gov.in/) — official disaster-alert platform; no NexAlert integration is currently established.
-
-The potential contribution being explored is the measurable behaviour of an emergency-delivery workflow across a low-cost hybrid network under controlled failure and recovery—not a claim to invent LoRa, mesh networking, encrypted messaging or emergency dashboards.
-
-## Roadmap
-
-- **Phase 1 — Feasibility:** identify hardware, verify lawful radio configuration, and prove the first radio link.
-- **Phase 2 — Delivery:** establish the selected relay/transport approach and demonstrate persistent queues, acknowledgements and recovery.
-- **Phase 3 — Emergency workflow:** complete the portal-to-command-centre SOS flow and accurate incident status.
-- **Phase 4 — Extensions:** add the offline map, triage workflow, structured rescue replies and selected security features as time allows.
-- **Phase 5 — Evaluation:** test failure cases, repeatability, radio airtime and power; document measured results and remaining limitations.
-
-## Project status and scope
-
-NexAlert is currently an architecture and prototype-development effort. Hardware details, radio quantities, network routing and the full end-to-end path remain under validation. The initial objective is to prove reliable emergency delivery under controlled connectivity failure before expanding into all planned citizen, security, voice and scale features.
-
-## Phase 2A radio bring-up gate
-
-Phase 1 SOS, simulated transport, protocol framing, and host-side failover remain the software baseline. Hardware is now better identified: one likely Waveshare SX1262/GNSS Pi HAT, one confirmed NUCLEO-F446RE without a radio, and an ESP32-S3-N16R8 board without a visible SX1262. The HAT revision/band, antenna models, Pi 5 OS/SPI state, and second radio are unresolved. This workspace is x86_64 Ubuntu under WSL2, so its read-only diagnostics cannot validate the actual Pi. See [hardware inventory](docs/hardware-inventory.md), [bring-up notes](docs/phase2-radio-bringup.md), and [radio decision](docs/radio-architecture-decision.md).
-
-Phase 2D has a fake-link acceptance path through the real Flask SOS route, sender/outbox SQLite, command-centre persistence/receipt helpers and incident lifecycle. Normal Flask startup still selects `SimulatedTransport`; the radio adapter has no physical driver and is injected only by tests. The likely Waveshare HAT revision/band, second endpoint, antenna match and applicable WPC/DoT configuration remain unresolved. See [radio architecture decision](docs/radio-architecture-decision.md) and [two-node bring-up plan](docs/phase2-radio-bringup.md). No device was flashed and no RF was transmitted.
-
-## UI restoration status
-
-The citizen interface now has CHAT, CALL, SOS and MAP tabs in the existing Flask application. Chat and SOS use the existing persistent APIs. Dashboard broadcasts are persisted as local application announcements and explicitly do not confirm radio delivery. The dashboard plots reported coordinates in a coordinate-only view; no regional offline basemap dataset has been added or tested. A local WebSocket-only Engine.IO/Socket.IO event client is cached with the app shell; API polling/history remains HTTP-based. Voice signaling and WebRTC controls are implemented as a prototype, but registration does not verify a participant's real identity, local HTTPS trust has not been provisioned, and browser audio/peer connectivity have not been tested. Do not treat calls as suitable for sensitive use. The four visual reference files were missing from `docs/ui-reference/` in this checkout, so matching their exact pixels could not be validated.
-
-## Team
-
-- Team: **LOOSE CREWS**
-- Members: **Bhargav S Raj , M Hasini**
-- Institution: **BMS Institute of Technology and Management (BMSIT&M), Bengaluru, India**
-- Event: **Bits2Wave**
-
-## License
-
-A project license has not yet been selected. Until one is added to the repository, do not assume that the code or project materials are licensed for reuse.
+**Emergency reporting and local incident coordination should continue to function even when the internet and conventional communication infrastructure are unavailable.**
 
 ---
 
-**NexAlert — Build for failure. Deliver with evidence. Coordinate with confidence.**
+## 1. The Problem
+
+During natural disasters, coastal emergencies, floods, landslides and other large-scale incidents, communication infrastructure can become unreliable or completely unavailable.
+
+Cellular networks may experience congestion or outages. Internet connectivity may disappear. Emergency responders may lack a unified view of incoming incidents, their locations and their delivery status.
+
+This creates several operational problems:
+
+- Citizens may be unable to communicate emergency information.
+- Rescue teams may receive incomplete or delayed incident reports.
+- Field teams may become disconnected from the central response point.
+- Incident information may be lost when connectivity fails.
+- Responders may lack a reliable mechanism to acknowledge and track incoming requests.
+
+NexAlert is being developed to address these problems through a local-first communication and incident-management architecture.
+
+## 2. Project Objectives
+
+The engineering objectives are to:
+
+1. Establish a local emergency communication network independent of public internet connectivity.
+2. Allow citizens to submit emergency SOS reports through a mobile browser.
+3. Host the application backend and incident database locally.
+4. Provide an operator dashboard for incident monitoring and response coordination.
+5. Connect distributed ESP32-based field nodes through a validated communication transport.
+6. Implement reliable message delivery using acknowledgements, retries and duplicate suppression.
+7. Preserve incident and message records during connectivity interruptions and application restarts.
+8. Maintain a modular architecture that allows radio hardware to be replaced without redesigning the entire software platform.
+9. Minimise unnecessary collection of personal information and location data.
+
+## 3. System Architecture
+
+NexAlert follows a distributed architecture with a central local gateway and field communication nodes.
+
+```text
+                  CITIZENS
+                      |
+              Mobile / Browser
+                      |
+              Local Wi-Fi Network
+                      |
+              +---------------+
+              | Raspberry Pi  |
+              |   5 Gateway   |
+              +---------------+
+                      |
+          +-----------+-----------+
+          |           |           |
+       Backend     Database    Dashboard
+          |        (SQLite)    (Operator)
+          |
+     Transport Manager
+          |
+     Radio Interface
+          |
+       Field Nodes
+          |
+     +----+----+
+     |         |
+   ESP32     ESP32
+   Node 1    Node 2
+     |         |
+  Radio     Radio
+ Interface  Interface
+```
+
+*Conceptual architecture. Final radio topology and controller placement remain subject to hardware validation.*
+
+### A. Central Gateway — Raspberry Pi 5
+
+The Raspberry Pi 5 acts as the local coordination and application gateway.
+
+Its intended responsibilities include:
+
+- Hosting the NexAlert application.
+- Providing local Wi-Fi access to citizen devices.
+- Serving the citizen emergency portal.
+- Hosting the operator dashboard.
+- Processing incoming SOS submissions.
+- Maintaining local incident and message records.
+- Managing communication with field nodes.
+- Coordinating message delivery, acknowledgements and retries.
+- Exposing node and transport health information.
+
+The gateway is designed to operate without requiring a connection to a public router or cloud service for its core local workflows.
+
+### B. Citizen Interface
+
+Citizens interact with NexAlert through a mobile-friendly browser interface.
+
+The intended workflow is:
+
+1. Connect to the NexAlert local Wi-Fi network.
+2. Open the locally hosted emergency portal.
+3. Submit an SOS request.
+4. Optionally provide an incident category, urgency and description.
+5. Explicitly allow location access when submitting an SOS, if location is available.
+6. Receive an incident reference and an honest indication of its delivery state.
+
+The interface is intended to support low-bandwidth environments and English and Kannada.
+
+Continuous location tracking is not part of the design.
+
+### C. Operator Dashboard
+
+The operator dashboard provides a central interface for monitoring and coordinating emergency incidents.
+
+Its intended capabilities include:
+
+- Viewing incoming SOS reports.
+- Identifying incidents by unique reference.
+- Monitoring urgency and incident status.
+- Viewing submitted location information.
+- Acknowledging incidents.
+- Updating incident workflow status.
+- Recording response notes.
+- Monitoring field-node and communication status.
+- Reviewing message delivery history and available delivery attempts.
+
+The dashboard must distinguish between a message being delivered and an operator acknowledging an incident. These are separate operational events.
+
+### D. Distributed Field Nodes
+
+ESP32-based field nodes are intended to provide communication endpoints outside the central gateway.
+
+Their responsibilities include:
+
+- Identifying individual nodes.
+- Communicating with the gateway.
+- Handling compact emergency messages and control packets.
+- Reporting node health and heartbeat information.
+- Interfacing with the selected radio hardware.
+- Supporting message forwarding where the validated network architecture permits it.
+
+The current prototype hardware allocation includes two working field nodes and one spare ESP32 board.
+
+---
+
+## 4. Communication Architecture
+
+A major engineering decision in NexAlert is to separate the application layer from the physical communication hardware.
+
+The backend should not depend directly on a specific radio chipset.
+
+Instead, a modular transport interface is intended to allow different communication technologies to be integrated through independent adapters.
+
+### Intended message flow
+
+```text
+Citizen SOS
+    |
+    v
+Local API
+    |
+    v
+Validate Incident
+    |
+    v
+Persist in SQLite
+    |
+    v
+Create Message ID
+    |
+    v
+Durable Message Queue
+    |
+    v
+Transport Manager
+    |
+    v
+Selected Transport Adapter
+    |
+    v
+Field Node
+    |
+    v
+Acknowledgement (ACK)
+    |
+    v
+Update Delivery State
+    |
+    v
+Operator Dashboard
+```
+
+### Reliability mechanisms
+
+The communication design includes:
+
+- Unique message identifiers.
+- Message sequence information.
+- Acknowledgements referencing the original message.
+- Bounded retries and retry backoff.
+- Duplicate-message suppression.
+- Message expiry and priority handling.
+- Durable outbound queues.
+- Store-and-forward behaviour when a link becomes unavailable.
+- Recovery after application or gateway restarts.
+- Explicit delivery states and failure reporting.
+
+A message being stored locally does not automatically mean it has reached a field node. NexAlert is designed to expose these states separately.
+
+### Radio hardware under evaluation
+
+Two different matched radio-module pairs are available for engineering evaluation.
+
+**Option A — EBYTE E22-900M22S**
+
+- Two EBYTE E22-900M22S modules.
+- SX126x-family radio hardware.
+- SmarElex SX126X HAT carriers.
+- SPI-based interface signals exposed on the carrier.
+
+**Option B — AI-Thinker RA-08H**
+
+- Two AI-Thinker RA-08H modules.
+- Elecrow Crowtail RA-08H V1.3 carrier boards.
+- UART AT-command responsiveness previously observed.
+- Installed firmware and raw-LoRa point-to-point capability require further validation.
+
+These are separate radio platforms. Cross-family interoperability must not be assumed.
+
+The final radio selection, topology, antenna configuration and controller placement remain provisional until electrical, firmware and RF testing is completed.
+
+**Regulatory note:** No radio transmission should be performed until the applicable Indian frequency, power/EIRP, duty-cycle and equipment-compliance requirements have been verified. An EU868 firmware configuration must not be assumed suitable for operation in India.
+
+---
+
+## 5. Hardware Architecture
+
+### Current engineering inventory
+
+| Component | Quantity | Engineering status |
+|---|---:|---|
+| Raspberry Pi 5, 4 GB | 1 | Available; deployment configuration requires verification |
+| ESP32 DevKit | 3 working allocation | OLED, GPIO loopback and Wi-Fi baseline previously passed |
+| SSD1306 OLED, 128×64 | 3 | Tested with the working ESP32 boards |
+| AI-Thinker RA-08H | 2 | UART AT response previously verified; RF unverified |
+| EBYTE E22-900M22S | 2 | Modules identified; SPI and RF validation pending |
+| SmarElex SX126X HAT | 2 | Carrier hardware identified |
+| Elecrow Crowtail RA-08H V1.3 | 2 | Carrier hardware identified |
+
+### ESP32 baseline
+
+Three ESP32 boards previously passed a combined test covering:
+
+- OLED initialisation.
+- GPIO loopback.
+- Wi-Fi association.
+
+This confirms a basic microcontroller and peripheral baseline. It does not demonstrate radio communication, field reliability or full NexAlert integration.
+
+### Hardware engineering priorities
+
+- Verify the E22 carrier power path and voltage levels.
+- Confirm SX126x reset and SPI communication.
+- Verify BUSY and DIO1 signals.
+- Inspect RA-08H firmware and configuration.
+- Validate matched-pair RF communication after regulatory checks.
+- Establish the Pi-to-controller interface.
+- Measure current consumption and power stability.
+- Document antenna configuration and measured link performance.
+
+---
+
+## 6. Software Architecture
+
+NexAlert is designed around a locally hosted application stack.
+
+| Layer | Responsibility |
+|---|---|
+| Citizen frontend | Mobile emergency reporting interface |
+| Operator frontend | Incident monitoring and coordination |
+| Backend | API, validation, incident processing and transport management |
+| Database | Local persistence using SQLite |
+| Transport layer | Hardware-independent communication interface |
+| Field firmware | ESP32 node identity, communication and telemetry |
+| Deployment | Local gateway configuration and application startup |
+
+### Backend responsibilities
+
+The backend is responsible for:
+
+- Validating emergency submissions.
+- Generating unique incident identifiers.
+- Persisting incidents and message records.
+- Managing incident status transitions.
+- Coordinating transport adapters.
+- Tracking message delivery attempts.
+- Processing acknowledgements.
+- Handling duplicate messages.
+- Maintaining node and transport status.
+
+### Database design
+
+The intended logical data model includes:
+
+- **Incident:** Emergency report, urgency, timestamp, location consent and incident status.
+- **Device:** Field-node identity, firmware information, last-seen timestamp and health.
+- **Message:** Message identifier, source, destination, payload, priority and delivery state.
+- **DeliveryAttempt:** Transmission attempt, acknowledgement time and failure reason.
+- **Transport:** Radio family, interface, configuration and health.
+- **AuditEvent:** Actor, action, affected entity and event timestamp.
+
+SQLite provides local persistence without requiring an external database server.
+
+### API surface
+
+The software engineering specification defines the following minimum API surface, subject to alignment with the actual implemented routes:
+
+| Endpoint | Purpose |
+|---|---|
+| `GET /api/health` | Application, database and transport health |
+| `GET /api/incidents` | Retrieve incidents |
+| `POST /api/incidents` | Create an incident |
+| `GET /api/incidents/{id}` | Retrieve incident details |
+| `POST /api/incidents/{id}/acknowledge` | Operator acknowledgement |
+| `PATCH /api/incidents/{id}/status` | Update incident workflow status |
+| `GET /api/devices` | Retrieve field-node information |
+| `GET /api/messages/{id}` | Inspect message delivery state |
+
+The repository's actual API implementation is authoritative; this table describes the intended interface rather than guaranteeing every endpoint is currently implemented.
+
+---
+
+## 7. Offline-First Design
+
+Offline operation is a core architectural requirement, not an optional feature.
+
+The system is intended to keep its essential local workflows operational without public internet access.
+
+This includes:
+
+- Local citizen access.
+- Local SOS submission.
+- Local application processing.
+- Local database persistence.
+- Operator dashboard access.
+- Local incident history.
+- Communication queue management.
+
+External maps, cloud APIs, content delivery networks and external font services should not be dependencies for core operation.
+
+Offline map coverage, captive-portal behaviour and full gateway network resilience require deployment-level verification.
+
+---
+
+## 8. Security and Privacy
+
+NexAlert is being designed with emergency-data privacy and operational security in mind.
+
+Key requirements include:
+
+- Role-based operator access.
+- Separation of citizen and operator permissions.
+- Input validation and request-size limits.
+- Stable message identifiers and duplicate protection.
+- Structured audit events.
+- No continuous citizen location tracking.
+- Location collection only during an explicit SOS or user action.
+- Temporary pseudonymous disaster identities.
+- Protection of sensitive incident information.
+- No hard-coded development Wi-Fi credentials or committed secrets.
+
+Family messaging and end-to-end encryption are longer-term requirements and must not be represented as completed functionality without a validated implementation.
+
+---
+
+## 9. Development Status
+
+NexAlert is an engineering prototype under active development.
+
+The distinction between an implemented software component, a simulated communication path and physically validated hardware is essential.
+
+| Capability | Current evidence / status |
+|---|---|
+| Raspberry Pi 5 gateway | Hardware available; current deployment requires verification |
+| ESP32 baseline | Three boards passed basic OLED/GPIO/Wi-Fi tests |
+| Citizen SOS workflow | Defined; full lifecycle requires validation |
+| Operator dashboard | Prototype history exists; current functionality requires audit |
+| SQLite persistence | Present in the software architecture; current behaviour requires verification |
+| Local Wi-Fi access point | Target architecture; captive-portal operation not confirmed |
+| E22 SPI communication | Pending hardware validation |
+| RA-08H UART | AT-command responsiveness previously observed |
+| Physical radio packet exchange | Not yet verified |
+| ACK and retry behaviour | Design requirement; end-to-end validation pending |
+| Store-and-forward | Design requirement; physical path not validated |
+| Offline maps | Implementation and geographic coverage require further verification |
+| WebRTC voice | Future IP-based capability; not carried over LoRa |
+| 48-hour standalone runtime | Target, not measured |
+| Approximately 100 simultaneous citizens | Design target, not benchmarked |
+
+### Performance targets
+
+The following are engineering targets, not measured achievements:
+
+- Approximately 100 simultaneous citizen clients per identical gateway.
+- Two simultaneous IP/WebRTC voice calls where an IP path exists.
+- 48-hour standalone runtime.
+- Offline map coverage for the selected deployment area.
+
+Each target requires repeatable testing and documented results.
+
+---
+
+## 10. Engineering Roadmap
+
+The project follows a staged engineering process.
+
+| Stage | Objective |
+|---|---|
+| M0 | Repository audit, architecture baseline and test inventory |
+| M1 | Repeatable ESP32 baseline validation |
+| M2 | E22 carrier electrical and SPI validation |
+| M3 | Matched radio-pair communication and ACK testing |
+| M4 | Raspberry Pi gateway integration |
+| M5 | Complete citizen SOS-to-operator incident lifecycle |
+| M6 | Retry, duplicate suppression, queue recovery and resilience |
+| M7 | Reproducible offline field demonstration |
+
+### Minimum end-to-end demonstration
+
+The minimum acceptance demonstration should establish:
+
+1. Start the local NexAlert gateway.
+2. Connect a citizen device to the local network.
+3. Open the emergency portal.
+4. Submit an SOS.
+5. Verify durable incident storage.
+6. Verify the incident appears on the operator dashboard.
+7. Inspect its transport and delivery state.
+8. Deliver the message through a simulated or physically validated transport.
+9. Verify acknowledgement behaviour where supported.
+10. Restart the application and verify persistence.
+
+Simulated radio delivery must always be labelled as simulated. Physical-radio claims require actual two-way packet and acknowledgement evidence.
+
+---
+
+## 11. Repository Structure
+
+The submission repository is organised around the following major areas:
+
+```text
+BITS2WAVE/
+│
+├── backend/
+│   ├── app.py
+│   ├── static/
+│   ├── templates/
+│   └── transports/
+│
+├── firmware/
+│   └── esp32_wifi_node/
+│
+├── docs/
+│   ├── architecture/
+│   ├── deployment/
+│   ├── hardware/
+│   ├── project/
+│   ├── protocols/
+│   ├── reference/
+│   ├── security/
+│   ├── software/
+│   └── testing/
+│
+├── scripts/
+│   ├── linux/
+│   └── deployment and verification scripts
+│
+├── tests/
+│
+├── requirements.txt
+├── run_windows.bat
+├── README.md
+└── LICENSE
+```
+
+The repository also contains engineering reference documents, deployment instructions, hardware guidance, validation records and supporting implementation documentation.
+
+---
+
+## 12. Getting Started
+
+### Requirements
+
+- Python 3.10 or later.
+- Git.
+- Linux or Windows development environment.
+- Raspberry Pi OS for gateway deployment.
+- Required Python packages from `requirements.txt`.
+
+### Clone the repository
+
+```bash
+git clone --branch bits2wave-submission \
+https://github.com/bhargavshantharaju/bits2wave.git
+
+cd bits2wave
+```
+
+### Set up a Python environment
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+```
+
+On Windows:
+
+```powershell
+py -m venv .venv
+.venv\Scripts\Activate.ps1
+```
+
+### Install dependencies
+
+```bash
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+### Run the project
+
+For the Linux deployment workflow, inspect and execute the repository's setup and run scripts according to the instructions in the deployment documentation:
+
+```bash
+chmod +x scripts/*.sh
+./scripts/run.sh
+```
+
+For Windows, the repository includes:
+
+```bat
+run_windows.bat
+```
+
+Review the deployment instructions before configuring network interfaces or running access-point scripts. Network configuration scripts can modify host networking.
+
+### Run tests
+
+```bash
+python -m pytest -v
+```
+
+Use the actual test results from the current checkout as the authoritative verification record.
+
+---
+
+## 13. Documentation
+
+The repository includes engineering documentation covering:
+
+- Project overview and system requirements.
+- System, deployment and network architecture.
+- Hardware inventory and ESP32 pinout.
+- Radio module evaluation and RF compliance.
+- Power and hardware validation.
+- Backend, frontend and database design.
+- API and firmware interfaces.
+- Message protocol, acknowledgements and store-and-forward.
+- Security and privacy.
+- Deployment and offline network configuration.
+- Testing plans and implementation status.
+
+The three principal engineering reference reports are located under `docs/reference/`:
+
+1. `NexAlert_01_Complete_Project_Report.docx`
+2. `NexAlert_02_Hardware_Engineering_Report.docx`
+3. `NexAlert_03_Software_Engineering_Report.docx`
+
+---
+
+## 14. Engineering Principles
+
+The project follows several non-negotiable principles:
+
+1. **Offline-first:** Core emergency workflows must not depend on public internet connectivity.
+2. **Modularity:** Application software must remain independent of radio chipset selection.
+3. **Reliability:** Messages must have stable identities, delivery states and recovery mechanisms.
+4. **Privacy:** Citizen location must not be continuously tracked.
+5. **Hardware accountability:** Electrical and RF compatibility must be established through testing.
+6. **Regulatory compliance:** Radio operation must follow applicable regional requirements.
+7. **Evidence-based development:** Simulated, partially implemented and physically verified capabilities must be distinguished.
+8. **Maintainability:** Hardware, firmware, backend and frontend components must have documented interfaces.
+
+---
+
+## 15. Project Information
+
+**Project:** NexAlert — Autonomous Emergency Communication and Incident Coordination System
+
+**Team:** BITS2WAVE
+
+**Repository:** [github.com/bhargavshantharaju/bits2wave](https://github.com/bhargavshantharaju/bits2wave)
+
+**Submission branch:** `bits2wave-submission`
+
+**Domain:** Embedded Systems · IoT · Disaster Management · Emergency Communications · Distributed Systems
+
+**Primary platform:** Raspberry Pi 5 and ESP32
+
+**Development focus:** Offline-first emergency reporting, local incident coordination and modular long-range communication.
+
+---
+
+## 16. Vision
+
+NexAlert aims to develop into a deployable emergency communication infrastructure that can operate in environments where conventional connectivity cannot be relied upon.
+
+The long-term vision is to enable resilient, distributed communication between citizens, field nodes and emergency response teams through locally coordinated gateways and independently validated communication links.
+
+**The objective is not simply to send an SOS message. It is to preserve the entire emergency information lifecycle—from citizen reporting to reliable delivery, operator acknowledgement and response coordination—even when conventional infrastructure fails.**
+
+---
+
+*BITS2WAVE — Engineering resilience when communication infrastructure fails.*
