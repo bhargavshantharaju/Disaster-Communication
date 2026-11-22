@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b1220">
+<title>NexAlert Operator Login</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:#0b1220;color:#e5edf8;font:16px system-ui,sans-serif}
+main{width:min(92vw,420px);padding:28px;background:#131f32;border:1px solid #2b3c55;border-radius:18px}
+h1{margin:0 0 8px}p{color:#a9bad0;line-height:1.5}label{display:block;margin:18px 0 7px}
+input{width:100%;padding:13px;border-radius:9px;border:1px solid #435875;background:#0b1220;color:white;font-size:16px}
+button{margin-top:18px;width:100%;padding:13px;border:0;border-radius:9px;background:#1686d9;color:white;font-weight:700;font-size:16px}
+#error{color:#ff9b9b;min-height:1.5em}
+</style></head>
+<body><main><h1>📡 NexAlert</h1><p>Operator console authentication. This account is configured locally during installation.</p>
+<form id="login"><label for="password">Operator password</label><input id="password" type="password" autocomplete="current-password" required><button>Sign in</button></form><p id="error" role="alert"></p></main>
+<script>
+document.getElementById('login').addEventListener('submit',async e=>{
+ e.preventDefault();const error=document.getElementById('error');error.textContent='';
+ try{const r=await fetch('/operator/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:document.getElementById('password').value})});
+ const d=await r.json();if(!r.ok)throw new Error(d.error||'Login failed');location.href='/dashboard';
+ }catch(err){error.textContent=err.message;}
+});
+</script></body></html>

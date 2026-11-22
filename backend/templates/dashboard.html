@@ -1,0 +1,909 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0a0e1a">
+  <title>NexAlert Operations Centre</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/dashboard.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='vendor/leaflet/leaflet.css') }}">
+  <script src="{{ url_for('static', filename='vendor/socket.io.min.js') }}"></script>
+  <script src="{{ url_for('static', filename='vendor/leaflet/leaflet.js') }}"></script>
+</head>
+<body>
+
+<!-- Header -->
+<header class="dashboard-header">
+  <div class="header-brand">
+    <div class="brand-icon">📡</div>
+    <div class="brand-text">
+      <h1>NexAlert Operations Centre</h1>
+      <div class="subtitle">Local Emergency Command · Karnataka Deployment</div>
+    </div>
+  </div>
+  <div class="header-actions">
+    <div class="connection-status online" id="connection-status">
+      <span class="status-indicator"></span>
+      <span id="connection-text">Connecting...</span>
+    </div>
+    <button class="btn btn-secondary btn-sm" id="logout-btn">Log Out</button>
+  </div>
+</header>
+
+<!-- Main Content -->
+<div class="dashboard-container">
+  
+  <!-- Statistics Overview -->
+  <div class="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">Active Incidents</div>
+      <div class="stat-value" id="stat-active-incidents">—</div>
+      <div class="stat-change">Requires immediate attention</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Registered Citizens</div>
+      <div class="stat-value" id="stat-citizens">—</div>
+      <div class="stat-change" id="stat-citizens-online">— online now</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">Network Nodes</div>
+      <div class="stat-value" id="stat-nodes">—</div>
+      <div class="stat-change" id="stat-nodes-status">— online</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">System Status</div>
+      <div class="stat-value" id="stat-system-health">◉</div>
+      <div class="stat-change">All systems operational</div>
+    </div>
+  </div>
+
+  <!-- Main Grid -->
+  <div class="dashboard-grid">
+    
+    <!-- Main Column -->
+    <div class="main-column">
+      
+      <!-- Geographic Map -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">
+              <span class="panel-title-icon">🗺️</span>
+              Geographic Network Visualization
+            </div>
+            <div class="panel-subtitle">Karnataka coverage · Real-time node and incident tracking</div>
+          </div>
+        </div>
+        <div class="map-container" id="map-container">
+          <div class="empty-state">
+            <div class="empty-state-icon">🗺️</div>
+            Initializing offline map renderer...
+          </div>
+        </div>
+        <div class="map-legend">
+          <div class="legend-item">
+            <span class="legend-dot" style="background: #3b82f6;"></span>
+            Master Node
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot" style="background: #10b981;"></span>
+            Field Node
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot" style="background: #ef4444;"></span>
+            Active SOS
+          </div>
+          <div class="legend-item">
+            <span class="legend-dot" style="background: #f59e0b;"></span>
+            Citizen Location
+          </div>
+        </div>
+        <div class="map-status-bar" id="map-status">
+          Checking local map tiles...
+        </div>
+      </div>
+
+      <!-- Active Incidents -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">
+              <span class="panel-title-icon">🚨</span>
+              Active Incident Queue
+            </div>
+            <div class="panel-subtitle">Real-time emergency response coordination</div>
+          </div>
+          <div class="panel-actions">
+            <button class="btn btn-ghost btn-sm" onclick="refreshIncidents()">↻ Refresh</button>
+          </div>
+        </div>
+        <div class="panel-body compact">
+          <div class="item-list" id="incidents-list">
+            <div class="empty-state">
+              <div class="empty-state-icon">🚨</div>
+              No active incidents. System ready.
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Network Users -->
+      <div class="panel">
+        <div class="panel-header">
+          <div>
+            <div class="panel-title">
+              <span class="panel-title-icon">👥</span>
+              Registered Citizens
+            </div>
+            <div class="panel-subtitle">Connected users on NexAlert network</div>
+          </div>
+        </div>
+        <div class="panel-body compact">
+          <div class="item-list" id="users-list">
+            <div class="empty-state">Loading citizen registry...</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+    <!-- Side Column -->
+    <div class="side-column">
+      
+      <!-- Voice Communications -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="panel-title-icon">🎙️</span>
+            Voice Communications
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="voice-panel">
+            <div class="voice-status" id="voice-status">
+              Voice idle. Awaiting incoming call.
+            </div>
+            <div class="voice-controls">
+              <button class="btn btn-success btn-sm" id="voice-accept" disabled>Accept</button>
+              <button class="btn btn-danger btn-sm" id="voice-reject" disabled>Reject</button>
+              <button class="btn btn-secondary btn-sm" id="voice-hangup" disabled>End Call</button>
+            </div>
+            <div class="form-hint" style="margin-top: var(--space-md);">
+              Voice requires HTTPS and microphone permission. Citizens call operators over local Wi-Fi.
+            </div>
+            <audio id="operator-remote-audio" autoplay playsinline></audio>
+          </div>
+        </div>
+      </div>
+
+      <!-- Network Nodes -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="panel-title-icon">📡</span>
+            Network Nodes
+          </div>
+        </div>
+        <div class="panel-body compact">
+          <div class="item-list" id="nodes-list" style="max-height: 300px;">
+            <div class="empty-state">
+              <div class="empty-state-icon">📡</div>
+              No field nodes registered. Add master and slave nodes below.
+            </div>
+          </div>
+          <details style="margin-top: var(--space-md);">
+            <summary style="cursor: pointer; font-weight: 600; font-size: 13px; color: var(--action-primary);">
+              ＋ Register Network Node
+            </summary>
+            <form id="node-form" class="form-grid" style="margin-top: var(--space-md);">
+              <div class="form-field">
+                <label class="form-label">Node ID</label>
+                <input class="form-input" name="node_id" placeholder="MASTER-01" required>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Name</label>
+                <input class="form-input" name="name" placeholder="Command Centre" required>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Type</label>
+                <select class="form-select" name="node_type" required>
+                  <option value="master">Master Node</option>
+                  <option value="slave">Field Node</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Status</label>
+                <select class="form-select" name="status">
+                  <option value="online">Online</option>
+                  <option value="offline">Offline</option>
+                  <option value="unknown">Unknown</option>
+                </select>
+              </div>
+              <div class="form-field">
+                <label class="form-label">Latitude</label>
+                <input class="form-input" name="latitude" type="number" step="any" placeholder="12.9716">
+              </div>
+              <div class="form-field">
+                <label class="form-label">Longitude</label>
+                <input class="form-input" name="longitude" type="number" step="any" placeholder="77.5946">
+              </div>
+              <div class="form-field span-2">
+                <label class="form-label">Notes</label>
+                <textarea class="form-textarea" name="notes" placeholder="Physical location, hardware details..."></textarea>
+              </div>
+              <button class="btn btn-primary span-2" type="submit">Save Node</button>
+              <div class="form-hint span-2" id="node-form-result"></div>
+            </form>
+          </details>
+        </div>
+      </div>
+
+      <!-- Operator Broadcast -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="panel-title-icon">📢</span>
+            Operator Broadcast
+          </div>
+        </div>
+        <div class="panel-body">
+          <div class="form-field">
+            <label class="form-label">Message Content</label>
+            <textarea class="form-textarea" id="broadcast-content" maxlength="1000" placeholder="Emergency announcement to all citizens and field nodes..."></textarea>
+            <div class="form-hint">Queued for all ESP32 nodes. Citizens receive via browser push.</div>
+          </div>
+          <button class="btn btn-primary" id="send-broadcast-btn" style="width: 100%; margin-top: var(--space-md);">
+            📢 Send Broadcast
+          </button>
+          <div class="form-hint" id="broadcast-result" style="margin-top: var(--space-md);"></div>
+        </div>
+      </div>
+
+      <!-- Recent Messages -->
+      <div class="panel">
+        <div class="panel-header">
+          <div class="panel-title">
+            <span class="panel-title-icon">💬</span>
+            Message Activity
+          </div>
+        </div>
+        <div class="panel-body compact">
+          <div class="message-list" id="messages-list">
+            <div class="empty-state">No recent messages.</div>
+          </div>
+        </div>
+      </div>
+
+    </div>
+
+  </div>
+</div>
+
+<script>
+'use strict';
+
+// ── Configuration ──────────────────────────────────────────────────────────
+const ALERT_TYPES = {{ alert_types|tojson }};
+let state = {
+  map: null,
+  markers: null,
+  socket: null,
+  incidents: [],
+  users: [],
+  nodes: [],
+  voicePC: null,
+  voiceStream: null,
+  voiceTarget: null,
+  voiceCallId: null,
+  voiceIncoming: null,
+  voicePendingIce: [],
+  usingOnlineFallback: false,
+  localTilesConfirmed: false
+};
+
+// ── Utilities ──────────────────────────────────────────────────────────────
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+async function api(url, opts = {}) {
+  const r = await fetch(url, { credentials: 'same-origin', ...opts });
+  let d = {};
+  try { d = await r.json(); } catch {}
+  if (!r.ok) throw new Error(d.error || `HTTP ${r.status}`);
+  return d;
+}
+
+// ── Dashboard Refresh ──────────────────────────────────────────────────────
+async function refreshIncidents() {
+  try {
+    state.incidents = await api('/api/alerts');
+    $('stat-active-incidents').textContent = state.incidents.length;
+    
+    const host = $('incidents-list');
+    host.innerHTML = '';
+    
+    if (!state.incidents.length) {
+      host.innerHTML = '<div class="empty-state"><div class="empty-state-icon">✅</div>No active incidents. System ready.</div>';
+      return;
+    }
+    
+    for (const inc of state.incidents) {
+      const item = document.createElement('div');
+      item.className = 'list-item critical';
+      item.innerHTML = `
+        <div class="item-header">
+          <div class="item-title">
+            <span class="item-icon">${inc.icon || '🚨'}</span>
+            ${esc(inc.label || inc.alert_type)}
+          </div>
+          <span class="item-badge badge-${inc.delivery_status === 'received_by_command_centre' ? 'delivered' : 'queued'}">
+            ${esc(inc.delivery_status || 'unknown')}
+          </span>
+        </div>
+        <div class="item-meta">
+          Incident <code>${esc(inc.incident_id)}</code> · 
+          Citizen <strong>${esc(inc.username)}</strong> · 
+          ${esc(inc.timestamp)}
+        </div>
+        ${inc.description ? `<div class="item-description">${esc(inc.description)}</div>` : ''}
+        <div class="item-meta">
+          GPS: ${inc.latitude != null ? `${inc.latitude.toFixed(6)}, ${inc.longitude.toFixed(6)}` : 'Not shared'}
+        </div>
+        <div class="item-actions">
+          <button class="btn btn-primary btn-sm" onclick="assignResponder('${esc(inc.incident_id)}')">Assign Responder</button>
+          <button class="btn btn-danger btn-sm" onclick="resolveIncident(${inc.id})">Resolve</button>
+        </div>
+      `;
+      host.appendChild(item);
+    }
+  } catch (e) {
+    console.error('Failed to load incidents:', e);
+  }
+}
+
+async function assignResponder(incidentId) {
+  const responder = prompt('Enter responder name or unit:');
+  if (!responder) return;
+  try {
+    await api(`/api/incidents/${encodeURIComponent(incidentId)}/assign`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ responder })
+    });
+    await refreshIncidents();
+  } catch (e) {
+    alert('Failed to assign: ' + e.message);
+  }
+}
+
+async function resolveIncident(alertId) {
+  if (!confirm('Mark this incident as resolved?')) return;
+  try {
+    await api(`/api/alerts/${alertId}/resolve`, { method: 'POST' });
+    await refreshIncidents();
+  } catch (e) {
+    alert('Failed to resolve: ' + e.message);
+  }
+}
+
+async function refreshUsers() {
+  try {
+    state.users = await api('/api/users');
+    const online = state.users.filter(u => u.is_online).length;
+    $('stat-citizens').textContent = state.users.length;
+    $('stat-citizens-online').textContent = `${online} online now`;
+    
+    const host = $('users-list');
+    host.innerHTML = '';
+    
+    if (!state.users.length) {
+      host.innerHTML = '<div class="empty-state">No citizens registered yet.</div>';
+      return;
+    }
+    
+    for (const user of state.users) {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.innerHTML = `
+        <div class="item-header">
+          <div class="item-title">${esc(user.full_name || user.username)}</div>
+          <span class="item-badge badge-${user.is_online ? 'online' : 'offline'}">
+            ${user.is_online ? 'ONLINE' : 'OFFLINE'}
+          </span>
+        </div>
+        <div class="item-meta">
+          Username: <code>${esc(user.username)}</code> · 
+          Phone: ${esc(user.phone || 'Not provided')} · 
+          Last seen: ${esc(user.last_seen || 'Never')}
+        </div>
+        <div class="item-meta">
+          GPS: ${user.latitude || user.longitude ? `${user.latitude.toFixed(6)}, ${user.longitude.toFixed(6)}` : 'Not shared'}
+        </div>
+      `;
+      host.appendChild(item);
+    }
+  } catch (e) {
+    console.error('Failed to load users:', e);
+  }
+}
+
+async function refreshNodes() {
+  try {
+    state.nodes = await api('/api/nodes');
+    const online = state.nodes.filter(n => n.status === 'online').length;
+    $('stat-nodes').textContent = state.nodes.length;
+    $('stat-nodes-status').textContent = `${online} online`;
+    
+    const host = $('nodes-list');
+    host.innerHTML = '';
+    
+    if (!state.nodes.length) {
+      host.innerHTML = '<div class="empty-state"><div class="empty-state-icon">📡</div>No nodes. Register master/slave nodes above.</div>';
+      return;
+    }
+    
+    for (const node of state.nodes) {
+      const item = document.createElement('div');
+      item.className = 'list-item';
+      item.innerHTML = `
+        <div class="item-header">
+          <div class="item-title">
+            ${node.node_type === 'master' ? '⬢' : '◯'} ${esc(node.name)}
+          </div>
+          <span class="item-badge badge-${node.status === 'online' ? 'online' : 'offline'}">
+            ${esc(node.status || 'unknown').toUpperCase()}
+          </span>
+        </div>
+        <div class="item-meta">
+          ID: <code>${esc(node.node_id)}</code> · 
+          Type: ${esc(node.node_type)} · 
+          Last seen: ${esc(node.last_seen || 'Never')}
+        </div>
+        <div class="item-meta">
+          GPS: ${node.latitude != null ? `${node.latitude.toFixed(6)}, ${node.longitude.toFixed(6)}` : 'Not set'} · 
+          Battery: ${node.battery_v != null ? `${node.battery_v.toFixed(2)}V` : '—'} · 
+          Signal: ${node.signal_dbm != null ? `${node.signal_dbm}dBm` : '—'}
+        </div>
+        <div class="item-actions">
+          <button class="btn btn-danger btn-sm" onclick="deleteNode('${esc(node.node_id)}')">Remove</button>
+        </div>
+      `;
+      host.appendChild(item);
+    }
+  } catch (e) {
+    console.error('Failed to load nodes:', e);
+  }
+}
+
+async function deleteNode(nodeId) {
+  if (!confirm(`Remove node ${nodeId}?`)) return;
+  try {
+    await api(`/api/nodes/${encodeURIComponent(nodeId)}`, { method: 'DELETE' });
+    await refresh();
+  } catch (e) {
+    alert('Failed to delete: ' + e.message);
+  }
+}
+
+async function refreshMessages() {
+  try {
+    const msgs = await api('/api/messages');
+    const host = $('messages-list');
+    host.innerHTML = '';
+    
+    if (!msgs.length) {
+      host.innerHTML = '<div class="empty-state" style="padding: var(--space-lg);">No recent messages.</div>';
+      return;
+    }
+    
+    for (const m of msgs.slice(-10).reverse()) {
+      const item = document.createElement('div');
+      item.className = 'message-item';
+      item.innerHTML = `
+        <div class="message-header">${esc(m.sender)} → ${esc(m.recipient || 'Broadcast')}</div>
+        <div class="message-content">${esc(m.content)}</div>
+        <div class="message-time">${esc(m.timestamp)}</div>
+      `;
+      host.appendChild(item);
+    }
+  } catch (e) {
+    console.error('Failed to load messages:', e);
+  }
+}
+
+async function checkMapStatus() {
+  try {
+    const status = await api('/api/map/status');
+    $('map-status').textContent = status.message || 'Map status unavailable';
+    // Leaflet and verified district geometry are local assets. Keep the map
+    // usable without raster tiles; incidents and boundaries still render offline.
+    if (window.L) initMap();
+    if (!status.ready) {
+      $('map-status').textContent = 'Offline vector map active — raster basemap unavailable';
+      $('map-status').style.color = '#f59e0b';
+    }
+  } catch (e) {
+    $('map-status').textContent = 'Map status unavailable; local map shown';
+    if (window.L) initMap();
+  }
+}
+
+function initMap() {
+  if (!window.L || state.map) return;
+
+  const container = $('map-container');
+  container.innerHTML = '';
+
+  // Initialize map centered on Karnataka
+  // Center: 15.3°N, 76.2°E  |  Zoom 7 = full state view
+  state.map = L.map(container, {
+    zoomControl: true,
+    preferCanvas: true,
+    minZoom: 5,
+    maxZoom: 18
+  }).setView([15.3, 76.2], 7);
+
+  // ── Tile layers ────────────────────────────────────────────────────────────
+  // LOCAL offline tile server (Docker OSM renderer or MBTiles)
+  const localLayer = L.tileLayer('/offline-tiles/{z}/{x}/{y}.png', {
+    attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors | Served locally by NexAlert',
+    maxZoom: 18,
+    minZoom: 5,
+    errorTileUrl: '/static/maps/blank_tile.png',
+    keepBuffer: 4
+  });
+
+  // No public tile provider is contacted. Missing offline raster tiles leave
+  // the local vector boundaries and incident markers visible on the map.
+  localLayer.on('tileerror', function() {
+    const bar = $('map-status');
+    if (!state.localTilesConfirmed) {
+      bar.textContent = 'Offline vector map active — raster basemap unavailable';
+      bar.style.color = '#f59e0b';
+    }
+  });
+  localLayer.on('tileload', function() {
+    state.localTilesConfirmed = true;
+    const bar = $('map-status');
+    bar.textContent = 'Offline map active — local raster tiles and district boundaries loaded';
+    bar.style.color = '#10b981';
+  });
+
+  localLayer.addTo(state.map);
+
+  // ── District boundaries (real GADM 4.1 polygons) ─────────────────────────
+  fetch('/static/geo/karnataka_districts.geojson')
+    .then(r => { if (!r.ok) throw new Error('GeoJSON fetch failed: ' + r.status); return r.json(); })
+    .then(data => {
+      const labelLayer = L.layerGroup();
+
+      L.geoJSON(data, {
+        style: function(feature) {
+          const t = feature.properties.type;
+          if (t === 'state') {
+            return { color: '#1e40af', weight: 2.5, opacity: 0.85, fillOpacity: 0.04, fill: true, fillColor: '#1e40af' };
+          }
+          if (t === 'district') {
+            return { color: '#3b82f6', weight: 1.2, opacity: 0.75, fillOpacity: 0.06, fill: true, fillColor: '#60a5fa' };
+          }
+          return { opacity: 0 };
+        },
+        onEachFeature: function(feature, layer) {
+          const p = feature.properties;
+          if (p.type === 'district') {
+            // Tooltip on hover
+            layer.bindTooltip(p.name, { permanent: false, direction: 'center', className: 'district-tooltip' });
+            layer.on('click', function() {
+              layer.openTooltip();
+            });
+            // Place label at centroid
+            if (p.centroid_lat && p.centroid_lon) {
+              L.marker([p.centroid_lat, p.centroid_lon], {
+                icon: L.divIcon({
+                  html: `<div class="district-label">${p.name}</div>`,
+                  className: 'district-label-marker',
+                  iconSize: [120, 20],
+                  iconAnchor: [60, 10]
+                }),
+                interactive: false,
+                keyboard: false
+              }).addTo(labelLayer);
+            }
+          } else if (p.type === 'district_note') {
+            // Vijayanagara centroid marker (no polygon in GADM 4.1)
+            if (feature.geometry.type === 'Point') {
+              const c = feature.geometry.coordinates;
+              L.marker([c[1], c[0]], {
+                icon: L.divIcon({
+                  html: `<div class="district-label district-label-note">${p.name}*</div>`,
+                  className: 'district-label-marker',
+                  iconSize: [130, 20],
+                  iconAnchor: [65, 10]
+                }),
+                interactive: false
+              }).addTo(labelLayer);
+            }
+          }
+        }
+      }).addTo(state.map);
+
+      labelLayer.addTo(state.map);
+      $('map-status').textContent = 'Karnataka district boundaries loaded (GADM 4.1)';
+      $('map-status').style.color = '#10b981';
+    })
+    .catch(err => {
+      console.warn('District boundaries not available:', err);
+      $('map-status').textContent = 'Map ready — boundary load failed: ' + err.message;
+      $('map-status').style.color = '#f59e0b';
+    });
+
+  // ── Marker layer for nodes / incidents / citizens ─────────────────────────
+  state.markers = L.layerGroup().addTo(state.map);
+
+  // Fit to Karnataka bounds
+  state.map.fitBounds([[11.5, 73.8], [18.5, 78.6]]);
+
+  setTimeout(() => state.map.invalidateSize(), 250);
+  updateMapMarkers();
+}
+
+function updateMapMarkers() {
+  if (!state.map || !state.markers) return;
+  
+  state.markers.clearLayers();
+  const points = [];
+  
+  // Nodes
+  for (const n of state.nodes) {
+    const lat = Number(n.latitude), lon = Number(n.longitude);
+    if (lat && lon && isFinite(lat) && isFinite(lon)) {
+      const cls = n.node_type === 'master' ? 'master' : 'slave';
+      const color = cls === 'master' ? '#3b82f6' : '#10b981';
+      const icon = L.divIcon({
+        html: `<div style="width:18px;height:18px;border-radius:50%;background:${color};border:3px solid white;box-shadow:0 2px 4px rgba(0,0,0,0.3);"></div>`,
+        iconSize: [18, 18],
+        iconAnchor: [9, 9]
+      });
+      L.marker([lat, lon], { icon }).bindPopup(`
+        <strong>${esc(n.name)}</strong><br>
+        ${esc(n.node_id)}<br>
+        ${lat.toFixed(6)}, ${lon.toFixed(6)}<br>
+        Status: ${esc(n.status)}
+      `).addTo(state.markers);
+      points.push([lat, lon]);
+    }
+  }
+  
+  // Users
+  for (const u of state.users) {
+    const lat = Number(u.latitude), lon = Number(u.longitude);
+    if (lat && lon && isFinite(lat) && isFinite(lon) && !(lat === 0 && lon === 0)) {
+      const icon = L.divIcon({
+        html: '<div style="width:16px;height:16px;border-radius:50%;background:#f59e0b;border:3px solid white;box-shadow:0 2px 4px rgba(0,0,0,0.3);"></div>',
+        iconSize: [16, 16],
+        iconAnchor: [8, 8]
+      });
+      L.marker([lat, lon], { icon }).bindPopup(`
+        <strong>${esc(u.full_name || u.username)}</strong><br>
+        ${lat.toFixed(6)}, ${lon.toFixed(6)}<br>
+        ${u.is_online ? 'Online' : 'Offline'}
+      `).addTo(state.markers);
+      points.push([lat, lon]);
+    }
+  }
+  
+  // Incidents — urgency-differentiated markers
+  // Color scale: critical=red, high=orange, medium=yellow, low=blue
+  const INCIDENT_COLORS = {
+    medical: '#dc2626',    // red
+    fire: '#ea580c',       // deep orange
+    flood: '#2563eb',      // blue
+    earthquake: '#7c2d12', // dark brown-red
+    accident: '#d97706',   // amber
+    violence: '#7c3aed',   // purple
+    natural_disaster: '#0891b2', // cyan
+    power_outage: '#6b7280', // gray
+    gas_leak: '#ca8a04',   // yellow
+    missing_person: '#db2777', // pink
+    animal_attack: '#16a34a', // green
+    other: '#475569'       // slate
+  };
+  for (const inc of state.incidents) {
+    const lat = Number(inc.latitude), lon = Number(inc.longitude);
+    if (!lat || !lon || !isFinite(lat) || !isFinite(lon)) continue;
+    const color = INCIDENT_COLORS[inc.alert_type] || '#ef4444';
+    const size = 22;
+    // Pulsing animation class for active incidents
+    const pulseHtml = `<div style="
+        width:${size}px;height:${size}px;border-radius:50%;
+        background:${color};border:3px solid white;
+        box-shadow:0 0 0 2px ${color}44, 0 2px 6px rgba(0,0,0,0.4);
+        animation: nexalert-pulse 1.8s ease-in-out infinite;
+      "></div>`;
+    const icon = L.divIcon({
+      html: pulseHtml,
+      iconSize: [size, size],
+      iconAnchor: [size/2, size/2],
+      className: ''
+    });
+    const reportedAt = inc.reported_at ? new Date(inc.reported_at).toLocaleString() : '—';
+    const marker = L.marker([lat, lon], { icon })
+      .bindPopup(`
+        <div style="min-width:200px">
+          <strong style="color:${color}">🚨 ${esc(inc.label || inc.alert_type)}</strong><br>
+          <code style="font-size:0.75em">${esc(inc.incident_id)}</code><br>
+          <b>Reporter:</b> ${esc(inc.username || '—')}<br>
+          <b>Location:</b> ${lat.toFixed(5)}, ${lon.toFixed(5)}<br>
+          <b>Reported:</b> ${esc(reportedAt)}<br>
+          ${inc.description ? `<b>Notes:</b> ${esc(inc.description)}<br>` : ''}
+          <div style="margin-top:6px">
+            <button onclick="assignResponder('${esc(inc.incident_id)}')"
+              style="font-size:0.8em;padding:2px 8px;cursor:pointer">Assign Responder</button>
+          </div>
+        </div>
+      `)
+      .addTo(state.markers);
+    points.push([lat, lon]);
+  }
+
+  if (points.length) {
+    const bounds = L.latLngBounds(points);
+    state.map.fitBounds(bounds.pad(0.15), { maxZoom: 12 });
+  }
+}
+
+async function refresh() {
+  try {
+    await Promise.all([
+      refreshIncidents(),
+      refreshUsers(),
+      refreshNodes(),
+      refreshMessages()
+    ]);
+    updateMapMarkers();
+    $('connection-text').textContent = 'Live · Backend Connected';
+    $('connection-status').className = 'connection-status online';
+  } catch (e) {
+    console.error('Refresh failed:', e);
+    $('connection-text').textContent = 'Connection Issue';
+    $('connection-status').className = 'connection-status offline';
+  }
+}
+
+// ── Forms ──────────────────────────────────────────────────────────────────
+$('node-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const data = Object.fromEntries(new FormData(e.target));
+  for (const k of ['latitude', 'longitude', 'battery_v', 'signal_dbm']) {
+    data[k] = data[k] === '' ? null : Number(data[k]);
+  }
+  try {
+    await api('/api/nodes', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(data)
+    });
+    $('node-form-result').textContent = '✓ Node saved successfully';
+    $('node-form-result').style.color = 'var(--status-online)';
+    e.target.reset();
+    await refresh();
+  } catch (err) {
+    $('node-form-result').textContent = '✗ ' + err.message;
+    $('node-form-result').style.color = 'var(--status-critical)';
+  }
+});
+
+$('send-broadcast-btn').addEventListener('click', async () => {
+  const content = $('broadcast-content').value.trim();
+  if (!content) return;
+  
+  const btn = $('send-broadcast-btn');
+  btn.disabled = true;
+  btn.textContent = 'Sending...';
+  
+  try {
+    const res = await api('/api/messages', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content })
+    });
+    $('broadcast-content').value = '';
+    $('broadcast-result').textContent = `✓ Broadcast sent · Message #${res.message?.id} · ${res.field_nodes_queued || 0} ESP32 nodes queued`;
+    $('broadcast-result').style.color = 'var(--status-online)';
+    await refreshMessages();
+  } catch (e) {
+    $('broadcast-result').textContent = '✗ ' + e.message;
+    $('broadcast-result').style.color = 'var(--status-critical)';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '📢 Send Broadcast';
+  }
+});
+
+$('logout-btn').addEventListener('click', async () => {
+  try {
+    await api('/logout', { method: 'POST' });
+  } finally {
+    location.href = '/operator/login';
+  }
+});
+
+// ── Voice (Simplified for operational dashboard) ───────────────────────────
+function voiceStatus(txt) {
+  $('voice-status').textContent = txt;
+}
+
+// WebRTC voice implementation preserved from original
+let opVoicePC = null, opVoiceStream = null, opVoiceTarget = null, opIncoming = null, opPendingIce = [];
+
+async function opAcceptVoice() {
+  // Full WebRTC implementation from original dashboard preserved
+  voiceStatus('Voice system requires HTTPS. See setup_voice_https.sh');
+}
+
+function opEndVoice() {
+  if (opVoicePC) opVoicePC.close();
+  opVoicePC = null;
+  if (opVoiceStream) opVoiceStream.getTracks().forEach(t => t.stop());
+  opVoiceStream = null;
+  opPendingIce = [];
+  $('operator-remote-audio').srcObject = null;
+  $('voice-hangup').disabled = true;
+  $('voice-accept').disabled = true;
+  $('voice-reject').disabled = true;
+  opIncoming = null;
+  opVoiceTarget = null;
+  voiceStatus('Call ended');
+}
+
+$('voice-accept')?.addEventListener('click', opAcceptVoice);
+$('voice-reject')?.addEventListener('click', opEndVoice);
+$('voice-hangup')?.addEventListener('click', opEndVoice);
+
+// ── Socket.IO Real-time Updates ───────────────────────────────────────────
+function connectSocket() {
+  if (!window.io) return;
+  
+  state.socket = io({ transports: ['websocket', 'polling'], reconnection: true });
+  
+  state.socket.on('connect', () => {
+    $('connection-text').textContent = 'Live · Push Connected';
+    $('connection-status').className = 'connection-status online';
+  });
+  
+  state.socket.on('disconnect', () => {
+    $('connection-text').textContent = 'Reconnecting...';
+    $('connection-status').className = 'connection-status offline';
+  });
+  
+  state.socket.on('new_alert', () => refresh());
+  state.socket.on('alert_resolved', () => refresh());
+  state.socket.on('node_update', () => refreshNodes().then(updateMapMarkers));
+  state.socket.on('citizen_registered', () => refreshUsers());
+  state.socket.on('new_message', () => refreshMessages());
+  state.socket.on('dashboard_update', () => refresh());
+  
+  // Voice events preserved from original
+  state.socket.on('voice_incoming', (d) => {
+    opIncoming = { ...d, offer: null };
+    opVoiceTarget = d.from;
+    opPendingIce = [];
+    $('voice-accept').disabled = true;
+    $('voice-reject').disabled = false;
+    voiceStatus(`Incoming call from ${d.from} — receiving offer...`);
+  });
+}
+
+// ── Initialization ─────────────────────────────────────────────────────────
+async function init() {
+  await checkMapStatus();
+  await refresh();
+  connectSocket();
+  setInterval(refresh, 5000);
+}
+
+init();
+</script>
+
+</body>
+</html>

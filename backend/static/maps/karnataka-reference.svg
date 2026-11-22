@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="900" viewBox="0 0 1200 900">
+<defs>
+ <linearGradient id="sea" x2="0" y2="1"><stop stop-color="#d8eaf2"/><stop offset="1" stop-color="#b9d5e2"/></linearGradient>
+ <linearGradient id="land" x2="1" y2="1"><stop stop-color="#e9e5d5"/><stop offset="1" stop-color="#d8e4d2"/></linearGradient>
+ <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%"><feDropShadow dx="0" dy="5" stdDeviation="7" flood-color="#263b4a" flood-opacity=".2"/></filter>
+ <clipPath id="stateClip"><path d="M330 92 L445 115 L510 164 L600 185 L680 240 L735 292 L815 333 L840 400 L805 475 L830 535 L780 600 L760 678 L700 735 L625 780 L555 810 L495 775 L435 740 L385 690 L345 630 L300 580 L280 515 L235 455 L245 390 L220 330 L250 265 L265 195 Z"/></clipPath>
+</defs>
+<rect width="1200" height="900" fill="#edf3f5"/>
+<path d="M0 0H190L205 120L170 230L205 360L165 490L195 620L150 900H0Z" fill="url(#sea)"/>
+<g opacity=".38" fill="none" stroke="#fff" stroke-width="5"><path d="M20 120Q110 150 190 120M0 270Q100 300 180 265M0 440Q90 470 175 430M0 620Q100 650 170 610M0 790Q100 820 160 780"/></g>
+<text x="54" y="455" font-family="Arial,sans-serif" font-size="25" letter-spacing="8" fill="#537d91" transform="rotate(-90 54 455)">ARABIAN SEA</text>
+<path d="M330 92 L445 115 L510 164 L600 185 L680 240 L735 292 L815 333 L840 400 L805 475 L830 535 L780 600 L760 678 L700 735 L625 780 L555 810 L495 775 L435 740 L385 690 L345 630 L300 580 L280 515 L235 455 L245 390 L220 330 L250 265 L265 195 Z" fill="url(#land)" stroke="#547b68" stroke-width="9" filter="url(#shadow)"/>
+<g clip-path="url(#stateClip)" fill="none" stroke="#9aa995" stroke-width="3.2" opacity=".95">
+ <path d="M190 270L370 270L470 340L570 330L690 300L850 365"/>
+ <path d="M220 390L350 390L470 430L590 405L730 420L850 475"/>
+ <path d="M245 510L365 500L480 525L590 500L720 535L850 565"/>
+ <path d="M300 610L405 590L510 620L625 600L780 640"/>
+ <path d="M360 700L450 670L555 700L670 685L790 720"/>
+ <path d="M300 180L330 330L350 470L390 600L435 760"/>
+ <path d="M430 100L440 260L470 400L490 550L500 790"/>
+ <path d="M560 140L555 290L575 430L590 580L575 820"/>
+ <path d="M680 210L660 350L675 490L680 630L650 790"/>
+ <path d="M770 300L745 410L770 520L745 650"/>
+</g>
+<g font-family="Arial,sans-serif" fill="#334b43" font-size="17" font-weight="600">
+ <text x="300" y="235">BELAGAVI</text><text x="480" y="215">BIDAR</text><text x="620" y="280">KALABURAGI</text>
+ <text x="680" y="365">RAICHUR</text><text x="520" y="365">BAGALKOTE</text><text x="375" y="365">DHARWAD</text>
+ <text x="305" y="455">UDUPI</text><text x="400" y="480">SHIVAMOGGA</text><text x="555" y="475">DAVANAGERE</text>
+ <text x="680" y="500">BALLARI</text><text x="735" y="585">CHITRADURGA</text><text x="585" y="575">TUMAKURU</text>
+ <text x="440" y="600">HASSAN</text><text x="340" y="585">DAKSHINA KANNADA</text><text x="500" y="700">MYSURU</text>
+ <text x="650" y="690">CHAMARAJANAGARA</text><text x="430" y="750">KODAGU</text>
+</g>
+<g font-family="Arial,sans-serif" font-size="23" font-weight="700" fill="#1c4e78">
+ <circle cx="500" cy="620" r="9" fill="#1976d2" stroke="#fff" stroke-width="4"/><text x="518" y="628">BENGALURU</text>
+ <circle cx="350" cy="450" r="7" fill="#1976d2" stroke="#fff" stroke-width="3"/><text x="365" y="445">MANGALURU</text>
+ <circle cx="550" cy="365" r="7" fill="#1976d2" stroke="#fff" stroke-width="3"/><text x="565" y="357">HUBBALLI</text>
+ <circle cx="690" cy="470" r="7" fill="#1976d2" stroke="#fff" stroke-width="3"/><text x="705" y="463">VIJAYANAGARA</text>
+</g>
+<g font-family="Arial,sans-serif">
+ <text x="900" y="120" font-size="34" font-weight="800" fill="#18334b">KARNATAKA</text>
+ <text x="902" y="157" font-size="18" fill="#60798a">OFFLINE OPERATIONAL OVERVIEW</text>
+ <rect x="900" y="195" width="250" height="165" rx="18" fill="#fff" stroke="#d1dce0"/>
+ <circle cx="930" cy="238" r="9" fill="#1976d2"/><text x="952" y="245" font-size="18" fill="#344d5c">Major city</text>
+ <path d="M920 280h20" stroke="#9aa995" stroke-width="4"/><text x="952" y="287" font-size="18" fill="#344d5c">Schematic district zone</text>
+ <text x="920" y="330" font-size="15" fill="#6c7d86">Not for navigation / survey use</text>
+ <rect x="900" y="390" width="250" height="130" rx="18" fill="#fff" stroke="#d1dce0"/>
+ <text x="925" y="435" font-size="18" font-weight="700" fill="#18334b">NexAlert field map</text>
+ <text x="925" y="468" font-size="15" fill="#60798a">GPS node and SOS markers</text>
+ <text x="925" y="495" font-size="15" fill="#60798a">appear above this layer.</text>
+</g>
+<text x="40" y="860" font-family="Arial,sans-serif" font-size="17" fill="#6d7e86">SCHEMATIC STATE REFERENCE · Offline fallback layer · District divisions are illustrative</text>
+</svg>
