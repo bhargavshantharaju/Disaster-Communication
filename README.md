@@ -1,8 +1,6 @@
 # NEXALERT
 ### Autonomous, Offline-First Emergency Communication and Incident Coordination System
 
-**Developed by BITS2WAVE**
-
 [![Platform](https://img.shields.io/badge/Platform-Raspberry%20Pi%20%7C%20ESP32-red)](#-hardware-architecture)
 [![Architecture](https://img.shields.io/badge/Architecture-Offline--First-blue)](#-system-architecture)
 [![Communication](https://img.shields.io/badge/Communication-Modular%20Radio%20Transport-purple)](#-communication-architecture)
