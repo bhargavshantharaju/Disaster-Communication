@@ -460,7 +460,7 @@ Simulated radio delivery must always be labelled as simulated. Physical-radio cl
 The submission repository is organised around the following major areas:
 
 ```text
-BITS2WAVE/
+Disaster Communication/
 │
 ├── backend/
 │   ├── app.py
@@ -508,14 +508,6 @@ The repository also contains engineering reference documents, deployment instruc
 - Raspberry Pi OS for gateway deployment.
 - Required Python packages from `requirements.txt`.
 
-### Clone the repository
-
-```bash
-git clone --branch bits2wave-submission \
-https://github.com/bhargavshantharaju/bits2wave.git
-
-cd bits2wave
-```
 
 ### Set up a Python environment
 
@@ -608,11 +600,7 @@ The project follows several non-negotiable principles:
 
 **Project:** NexAlert — Autonomous Emergency Communication and Incident Coordination System
 
-**Team:** BITS2WAVE
-
-**Repository:** [github.com/bhargavshantharaju/bits2wave](https://github.com/bhargavshantharaju/bits2wave)
-
-**Submission branch:** `bits2wave-submission`
+**Repository:** [github.com/bhargavshantharaju/Disaster Communication](https://github.com/bhargavshantharaju/Disaster Communication)
 
 **Domain:** Embedded Systems · IoT · Disaster Management · Emergency Communications · Distributed Systems
 
@@ -632,4 +620,3 @@ The long-term vision is to enable resilient, distributed communication between c
 
 ---
 
-*BITS2WAVE — Engineering resilience when communication infrastructure fails.*
